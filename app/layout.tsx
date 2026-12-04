@@ -182,14 +182,14 @@ export default function RootLayout({
             new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
             j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
             'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-            })(window,document,'script','dataLayer','GTM-PBSQZB4X');
+            })(window,document,'script','dataLayer','GTM-K5HKB9F5');
           `}
         </Script>
       </head>
       <body className="antialiased">
         <noscript>
           <iframe
-            src="https://www.googletagmanager.com/ns.html?id=GTM-PBSQZB4X"
+            src="https://www.googletagmanager.com/ns.html?id=GTM-K5HKB9F5"
             height="0"
             width="0"
             style={{ display: "none", visibility: "hidden" }}
