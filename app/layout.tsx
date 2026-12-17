@@ -8,6 +8,8 @@ import { Footer } from "@/components/Footer";
 import { FloatingActions } from "@/components/FloatingActions";
 import { AccessibilityWidget } from "@/components/AccessibilityWidget";
 import { FooterCTAProvider } from "@/contexts/FooterCTAContext";
+import { GoogleReviewsProvider } from "@/components/GoogleReviewsProvider";
+import { getGoogleReviews } from "@/lib/google-reviews";
 
 export const metadata: Metadata = {
   title: {
@@ -66,11 +68,13 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const googleReviews = await getGoogleReviews();
+
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
@@ -116,11 +120,6 @@ export default function RootLayout({
         image: "https://sosplumbingandair.com/sos-logo.webp",
         logo: "https://sosplumbingandair.com/sos-logo.webp",
         openingHours: "Mo-Su 00:00-23:59",
-        aggregateRating: {
-          "@type": "AggregateRating",
-          ratingValue: "5",
-          reviewCount: "500",
-        },
       },
       {
         "@type": "WebSite",
@@ -181,13 +180,15 @@ export default function RootLayout({
         <Suspense fallback={null}>
           <AttributionCapture />
         </Suspense>
-        <FooterCTAProvider>
-          <Header />
-          <main>{children}</main>
-          <Footer />
-          <FloatingActions />
-          <AccessibilityWidget />
-        </FooterCTAProvider>
+        <GoogleReviewsProvider value={googleReviews}>
+          <FooterCTAProvider>
+            <Header />
+            <main>{children}</main>
+            <Footer />
+            <FloatingActions />
+            <AccessibilityWidget />
+          </FooterCTAProvider>
+        </GoogleReviewsProvider>
       </body>
     </html>
   );

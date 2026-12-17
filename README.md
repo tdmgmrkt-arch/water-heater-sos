@@ -16,6 +16,17 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## Google reviews
+
+Visible review counts, star ratings, and the homepage review list read from one server helper: `getGoogleReviews()` in `lib/google-reviews.ts`. It calls the Places API (New) and revalidates every 6 hours. The API key stays on the server. Those numbers are not written into JSON-LD. Google does not allow a business to mark up its own reviews, including a Google `AggregateRating`, on its own site.
+
+Copy `.env.example` and set these in Vercel (Production and Preview), then redeploy:
+
+- `GOOGLE_PLACES_API_KEY` — Places API (New) key. Do not use a `NEXT_PUBLIC_` name.
+- `GOOGLE_PLACE_ID` — `ChIJIZ4geMlV24ARRVivcMmhOpk` for SOS Plumbing and Air. The homepage review link resolves to this id.
+
+If either variable is missing, or Google does not respond, the site shows **4.9** and **845 Google reviews** instead of failing the build. Client components can also read `GET /api/google-reviews`.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

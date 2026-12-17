@@ -3,7 +3,7 @@ module.exports = {
   siteUrl: 'https://sosplumbingandair.com',
   generateRobotsTxt: false, // We have a custom robots.txt
   generateIndexSitemap: false,
-  exclude: [],
+  exclude: ["/api/*"],
   changefreq: 'weekly',
   priority: 0.7,
   sitemapSize: 5000,

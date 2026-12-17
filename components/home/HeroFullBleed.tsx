@@ -4,11 +4,8 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import { Phone, Star, Shield, TrendingUp, Zap } from "lucide-react";
 import { motion } from "framer-motion";
-
-interface HeroProps {
-  rating: number;
-  reviewCount: number;
-}
+import { useGoogleReviews } from "@/components/GoogleReviewsProvider";
+import { formatGoogleRating, formatGoogleReviewCount } from "@/lib/google-reviews-shared";
 
 function GoogleG({ className = "h-4 w-4" }: { className?: string }) {
   return (
@@ -26,7 +23,8 @@ function GoogleG({ className = "h-4 w-4" }: { className?: string }) {
   );
 }
 
-export function HeroFullBleed({ rating, reviewCount }: HeroProps) {
+export function HeroFullBleed() {
+  const { rating, reviewCount } = useGoogleReviews();
   const [animatedCount, setAnimatedCount] = useState(0);
 
   useEffect(() => {
@@ -111,11 +109,11 @@ export function HeroFullBleed({ rating, reviewCount }: HeroProps) {
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: 0.2, duration: 0.5 }}
               className="inline-flex items-center gap-2 sm:gap-2.5 rounded-full border-2 border-[#EA5D19]/30 bg-gradient-to-r from-[#FFF5F0] via-white to-[#FFF5F0] px-3 py-1.5 sm:px-5 sm:py-2.5 shadow-lg hover:shadow-xl transition-shadow"
-              aria-label={`Rated ${rating.toFixed(1)} out of 5 stars from ${reviewCount} Google Reviews — leave a review`}
+              aria-label={`Rated ${formatGoogleRating(rating)} out of 5 stars from ${formatGoogleReviewCount(reviewCount)} Google Reviews — leave a review`}
             >
               <GoogleG className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
               <span className="text-sm sm:text-base font-extrabold text-[#11110E] tabular-nums leading-none">
-                {rating.toFixed(1)}
+                {formatGoogleRating(rating)}
               </span>
               <div className="flex gap-0.5">
                 {[...Array(5)].map((_, i) => (
@@ -123,7 +121,7 @@ export function HeroFullBleed({ rating, reviewCount }: HeroProps) {
                 ))}
               </div>
               <span className="text-xs sm:text-sm font-bold text-[#11110E]/70 leading-none">
-                <span className="tabular-nums">{reviewCount}</span>
+                <span className="tabular-nums">{formatGoogleReviewCount(reviewCount)}</span>
                 <span className="hidden xs:inline"> </span>
                 <span className="hidden sm:inline"> Google Reviews</span>
                 <span className="sm:hidden"> Reviews</span>
@@ -197,7 +195,7 @@ export function HeroFullBleed({ rating, reviewCount }: HeroProps) {
               <div className="flex flex-col items-center sm:items-start gap-0.5 sm:gap-1 p-2 sm:p-3 rounded-lg bg-white/10 backdrop-blur-md border border-white/20">
                 <div className="flex items-center gap-1 sm:gap-1.5">
                   <Star className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-[#FBBC05] text-[#FBBC05]" />
-                  <span className="text-base sm:text-lg font-bold text-white tabular-nums">{rating.toFixed(1)}</span>
+                  <span className="text-base sm:text-lg font-bold text-white tabular-nums">{formatGoogleRating(rating)}</span>
                 </div>
                 <span className="text-[10px] sm:text-xs text-gray-300 font-medium">Google Rating</span>
               </div>
@@ -206,7 +204,7 @@ export function HeroFullBleed({ rating, reviewCount }: HeroProps) {
                 <div className="flex items-center gap-1 sm:gap-1.5">
                   <GoogleG className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                   <span className="text-base sm:text-lg font-bold text-white tabular-nums">
-                    {animatedCount}+
+                    {animatedCount.toLocaleString("en-US")}+
                   </span>
                 </div>
                 <span className="text-[10px] sm:text-xs text-gray-300 font-medium">Reviews</span>
