@@ -2,6 +2,7 @@ import { TransparentPricing } from "@/components/TransparentPricing";
 import { StoryTestimonials, STORIES_TRANSPARENT_PRICING } from "@/components/StoryTestimonials";
 import { FinalCallCta } from "@/components/FinalCallCta";
 import Script from "next/script";
+import { aggregateRatingJsonLd, getGoogleReviews } from "@/lib/google-reviews";
 
 export const metadata = {
   title: "Transparent Pricing",
@@ -47,12 +48,6 @@ const serviceSchema = {
       addressCountry: "US",
     },
     hasCredential: "CA LIC #1140776",
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: "5.0",
-      reviewCount: "500",
-      bestRating: "5",
-    },
   },
   areaServed: [
     "Riverside, CA",
@@ -194,13 +189,21 @@ const faqSchema = {
   ],
 };
 
-export default function TransparentPricingPage() {
+export default async function TransparentPricingPage() {
+  const googleReviews = await getGoogleReviews();
+  const schema = {
+    ...serviceSchema,
+    provider: {
+      ...serviceSchema.provider,
+      aggregateRating: aggregateRatingJsonLd(googleReviews),
+    },
+  };
+
   return (
     <div className="bg-background text-foreground min-h-screen">
-      <Script
-        id="service-schema"
+      <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceSchema) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
       />
       <Script
         id="faq-schema"

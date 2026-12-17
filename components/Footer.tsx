@@ -7,6 +7,8 @@ import { Phone, MapPin, Clock, Star, Shield, ChevronDown, Facebook, Instagram } 
 import { Container } from "./Container";
 import { useFooterCTA, defaultCTA } from "@/contexts/FooterCTAContext";
 import { FooterDirectory } from "./FooterDirectory";
+import { useGoogleReviews } from "@/components/GoogleReviewsProvider";
+import { formatGoogleRating, formatGoogleReviewCount } from "@/lib/google-reviews-shared";
 
 const footerLinks = {
   quickLinks: [
@@ -80,6 +82,9 @@ function FooterAccordion({
 }
 
 export function Footer() {
+  const { rating, reviewCount } = useGoogleReviews();
+  const ratingBadge = `${formatGoogleRating(rating)} · ${formatGoogleReviewCount(reviewCount)}`;
+  const ratingLabel = `Rated ${formatGoogleRating(rating)} out of 5 from ${formatGoogleReviewCount(reviewCount)} Google reviews`;
   const [openAccordion, setOpenAccordion] = useState<string | null>(null);
 
   let ctaData = defaultCTA;
@@ -218,9 +223,12 @@ export function Footer() {
                   <Shield className="h-3 w-3 text-[#EA5D19]" />
                   <span className="text-xs font-medium">Licensed</span>
                 </div>
-                <div className="flex items-center gap-1.5 rounded-full bg-[#EA5D19]/10 px-2.5 py-1 border border-[#EA5D19]/20">
-                  <Star className="h-3 w-3 fill-[#EA5D19] text-[#EA5D19]" />
-                  <span className="text-xs font-medium">5.0 Rating</span>
+                <div
+                  className="flex items-center gap-1.5 rounded-full bg-[#EA5D19]/10 px-2.5 py-1 border border-[#EA5D19]/20"
+                  aria-label={ratingLabel}
+                >
+                  <Star className="h-3 w-3 fill-[#EA5D19] text-[#EA5D19]" aria-hidden="true" />
+                  <span className="text-xs font-medium tabular-nums">{ratingBadge}</span>
                 </div>
                 <div className="flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 border border-white/10">
                   <span className="text-xs font-medium text-gray-300">Same-Day Service</span>
@@ -247,9 +255,12 @@ export function Footer() {
                     <Shield className="h-4 w-4 text-[#EA5D19]" />
                     <span className="text-sm font-semibold">Licensed</span>
                   </div>
-                  <div className="flex items-center gap-2 rounded-lg bg-[#EA5D19]/10 px-3 py-1 border border-[#EA5D19]/20">
-                    <Star className="h-4 w-4 fill-[#EA5D19] text-[#EA5D19]" />
-                    <span className="text-sm font-semibold">5.0 Rating</span>
+                  <div
+                    className="flex items-center gap-2 rounded-lg bg-[#EA5D19]/10 px-3 py-1 border border-[#EA5D19]/20"
+                    aria-label={ratingLabel}
+                  >
+                    <Star className="h-4 w-4 fill-[#EA5D19] text-[#EA5D19]" aria-hidden="true" />
+                    <span className="text-sm font-semibold tabular-nums">{ratingBadge}</span>
                   </div>
                 </div>
               </div>

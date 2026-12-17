@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import { useGoogleReviews } from "@/components/GoogleReviewsProvider";
+import { formatGoogleRating, formatGoogleReviewCount } from "@/lib/google-reviews-shared";
 
 export type StoryTestimonial = {
   author: string;
@@ -74,7 +76,7 @@ export const STORIES_TRANSPARENT_PRICING: StoryTestimonial[] = [
   },
 ];
 
-const REVIEW_AGGREGATE_RATING = 5.0;
+const STORY_RATING = 5;
 
 type StoryTestimonialsProps = {
   heading?: string;
@@ -88,6 +90,7 @@ export function StoryTestimonials({
   stories: storiesProp,
 }: StoryTestimonialsProps = {}) {
   const stories = storiesProp ?? STORIES_TRANSPARENT_PRICING;
+  const { rating, reviewCount } = useGoogleReviews();
   const [index, setIndex] = useState(0);
   const total = stories.length;
 
@@ -105,7 +108,7 @@ export function StoryTestimonials({
     },
     reviewRating: {
       "@type": "Rating",
-      ratingValue: REVIEW_AGGREGATE_RATING,
+      ratingValue: STORY_RATING,
       bestRating: 5,
       worstRating: 1,
     },
@@ -143,6 +146,9 @@ export function StoryTestimonials({
           </h2>
           <p className="text-base sm:text-lg text-gray-600 max-w-3xl mx-auto leading-relaxed">
             {subheading}
+          </p>
+          <p className="mt-4 text-sm sm:text-base font-semibold text-[#11110E] tabular-nums">
+            Rated {formatGoogleRating(rating)} on Google from {formatGoogleReviewCount(reviewCount)} reviews
           </p>
         </div>
 

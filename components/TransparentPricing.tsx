@@ -32,6 +32,8 @@ import {
   Building2,
   BadgeCheck,
 } from "lucide-react";
+import { useGoogleReviews } from "@/components/GoogleReviewsProvider";
+import { formatGoogleRating, formatGoogleReviewCount } from "@/lib/google-reviews-shared";
 
 // ─── Brand constants ────────────────────────────────────────────────────────
 
@@ -657,6 +659,8 @@ function PricingTable({
 // ─── Main component ─────────────────────────────────────────────────────────
 
 export function TransparentPricing() {
+  const { rating, reviewCount } = useGoogleReviews();
+
   return (
     <div className="min-h-screen">
 
@@ -988,7 +992,7 @@ export function TransparentPricing() {
           {/* Trust stat strip */}
           <div className="mt-12 grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { icon: Star, stat: "5-Star", label: "Rated on Google" },
+              { icon: Star, stat: formatGoogleRating(rating), label: `${formatGoogleReviewCount(reviewCount)} Google reviews` },
               { icon: BadgeCheck, stat: "CA LIC\n#1140776", label: "Licensed, Bonded & Insured" },
               { icon: Clock, stat: "24/7", label: "Emergency Service Available" },
               { icon: DollarSign, stat: "0%", label: "Hidden Fees — Always" },

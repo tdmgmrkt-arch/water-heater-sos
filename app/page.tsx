@@ -7,18 +7,15 @@ import { WhyChooseUs } from "@/components/home/WhyChooseUs";
 import { Reviews } from "@/components/home/Reviews";
 import { TrustedBrands } from "@/components/home/TrustedBrands";
 import { FAQ } from "@/components/home/FAQ";
-import { getLiveRating } from "@/lib/google-rating";
 
-export default async function HomePage() {
-  const { rating, reviewCount } = await getLiveRating();
-
+export default function HomePage() {
   return (
     <>
       <div className="lg:hidden">
-        <HeroMobile rating={rating} reviewCount={reviewCount} />
+        <HeroMobile />
       </div>
       <div className="hidden lg:block">
-        <HeroFullBleed rating={rating} reviewCount={reviewCount} />
+        <HeroFullBleed />
       </div>
       <PlumbingServiceCards />
       <HvacServiceCards />

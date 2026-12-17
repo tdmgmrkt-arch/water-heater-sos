@@ -3,6 +3,8 @@
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { DollarSign, Shield, Star, Award } from "lucide-react";
+import { useGoogleReviews } from "@/components/GoogleReviewsProvider";
+import { formatGoogleRating, formatGoogleReviewCount } from "@/lib/google-reviews-shared";
 
 const benefits = [
   {
@@ -21,7 +23,7 @@ const benefits = [
     icon: Star,
     title: "5-Star Service",
     description:
-      "We have hundreds of 5-star reviews on Google, Yelp, and Facebook. You can rest assured that our commitment to service is our top priority, and it shows.",
+      "Google, Yelp, and Facebook reviews back the same standard we bring to every visit.",
   },
   {
     icon: Award,
@@ -32,6 +34,16 @@ const benefits = [
 ];
 
 export function WhyChooseUs() {
+  const { rating, reviewCount } = useGoogleReviews();
+  const items = benefits.map((benefit) =>
+    benefit.title === "5-Star Service"
+      ? {
+          ...benefit,
+          description: `Homeowners have left ${formatGoogleReviewCount(reviewCount)} Google reviews with a ${formatGoogleRating(rating)} average rating, plus reviews on Yelp and Facebook. You can rest assured that our commitment to service is our top priority, and it shows.`,
+        }
+      : benefit,
+  );
+
   return (
     <section className="bg-[#11110E] py-12 lg:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -72,7 +84,7 @@ export function WhyChooseUs() {
 
             {/* Benefits */}
             <div className="space-y-4 mb-6">
-              {benefits.map((benefit, index) => (
+              {items.map((benefit, index) => (
                 <motion.div
                   key={benefit.title}
                   initial={{ opacity: 0, y: 20 }}
