@@ -6,7 +6,14 @@
 import Image from "next/image";
 import { motion } from "framer-motion";
 import React, { useState, useEffect, useRef } from "react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import {
+  captureAttribution,
+  ensureFormIdempotencyKey,
+  formNameFromPathname,
+  rotateFormIdempotencyKey,
+} from "@/lib/lead-intake/client-session";
+import { pushConfirmedLead, trackingEventFromAcceptance } from "@/lib/lead-intake/datalayer";
 import { CheckCircle, Phone } from "lucide-react";
 import {
   Accordion,
@@ -130,12 +137,17 @@ declare global {
 
 export function QuoteContent() {
   const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const formName = formNameFromPathname(pathname);
+  const idempotencyKeyRef = useRef("");
+  const submittingRef = useRef(false);
   const [formData, setFormData] = useState({
     firstName: "", lastName: "", phone: "", email: "", address: "",
     city: "", state: "", zipCode: "",
     serviceCategory: "", specificService: "", urgency: "", description: "",
   });
   const [smsConsent, setSmsConsent] = useState(false);
+  const [companyWebsite, setCompanyWebsite] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<"idle" | "success" | "error">("idle");
   const addressInputRef = useRef<HTMLInputElement>(null);
@@ -156,6 +168,10 @@ export function QuoteContent() {
       }));
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    idempotencyKeyRef.current = ensureFormIdempotencyKey(formName);
+  }, [formName]);
 
   // Load reCAPTCHA Enterprise script
   useEffect(() => {
@@ -243,10 +259,15 @@ export function QuoteContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setSubmitStatus("idle");
 
     try {
+      const idempotencyKey = idempotencyKeyRef.current || ensureFormIdempotencyKey(formName);
+      idempotencyKeyRef.current = idempotencyKey;
+
       // Execute reCAPTCHA Enterprise — never let it block a lead
       let recaptchaToken = "";
       try {
@@ -305,38 +326,46 @@ export function QuoteContent() {
         smsConsent,
         recaptchaToken,
         submittedAt: new Date().toISOString(),
+        form_name: formName,
+        idempotency_key: idempotencyKey,
+        attribution: captureAttribution(),
+        company_website: companyWebsite,
       };
 
-      // Send to Lead Connector webhook
-      const response = await fetch(
-        "https://services.leadconnectorhq.com/hooks/afEqVDyvYdwwENWgmTcC/webhook-trigger/5a9afcec-2903-4b2d-a14a-174f64f7adbc",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(submissionData),
-        }
-      );
+      const response = await fetch("/api/leads", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(submissionData),
+      });
 
-      if (!response.ok) {
-        throw new Error(`Webhook failed with status: ${response.status}`);
+      const body: unknown = await response.json().catch(() => null);
+      // Confirmed-intake tracking: dataLayer updates only after /api/leads
+      // accepts the inquiry. Clicks and validation failures do not push.
+      const tracking = response.ok ? trackingEventFromAcceptance(body, formName) : null;
+      if (!response.ok || !tracking) {
+        setSubmitStatus("error");
+        return;
       }
 
+      pushConfirmedLead(tracking);
       setSubmitStatus("success");
+      idempotencyKeyRef.current = rotateFormIdempotencyKey(formName);
 
-      // Reset form after successful submission
       setFormData({
         firstName: "", lastName: "", phone: "", email: "", address: "",
         city: "", state: "", zipCode: "",
         serviceCategory: "", specificService: "", urgency: "", description: "",
       });
       setSmsConsent(false);
+      setCompanyWebsite("");
 
     } catch (error) {
       console.error("Form submission error:", error);
       setSubmitStatus("error");
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -409,7 +438,14 @@ export function QuoteContent() {
               transition={{ duration: 0.6, delay: 0.2 }}
               className="lg:col-span-5 lg:sticky lg:top-8" 
             >
-              <form onSubmit={handleSubmit} className="bg-white rounded-3xl p-8 pb-10 shadow-2xl space-y-6 border border-gray-200">
+              <form
+                onSubmit={handleSubmit}
+                onReset={() => {
+                  idempotencyKeyRef.current = rotateFormIdempotencyKey(formName);
+                  setCompanyWebsite("");
+                }}
+                className="relative bg-white rounded-3xl p-8 pb-10 shadow-2xl space-y-6 border border-gray-200"
+              >
                 <h2 className="text-2xl font-extrabold text-[#11110E] text-center mb-3 border-b pb-4">
                   Request Your Estimate Now
                 </h2>
@@ -537,6 +573,18 @@ export function QuoteContent() {
                   </a>{" "}
                   apply.
                 </p>
+                <div aria-hidden="true" className="!m-0 absolute -left-[9999px] h-px w-px overflow-hidden">
+                  <label htmlFor="company_website">Company website</label>
+                  <input
+                    type="text"
+                    id="company_website"
+                    name="company_website"
+                    value={companyWebsite}
+                    onChange={(event) => setCompanyWebsite(event.target.value)}
+                    tabIndex={-1}
+                    autoComplete="off"
+                  />
+                </div>
               </form>
               
             </motion.div>
