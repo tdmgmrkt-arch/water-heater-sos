@@ -6,6 +6,8 @@ import { motion } from "framer-motion";
 import { Phone, Tag, Star, CheckCircle } from "lucide-react";
 import { FAQ } from "@/components/home/FAQ";
 import { Breadcrumb } from "@/components/Breadcrumb";
+import { useGoogleReviews } from "@/components/GoogleReviewsProvider";
+import { formatGoogleRating, formatGoogleReviewCount } from "@/lib/google-reviews-shared";
 
 // --- Data (Unchanged) ---
 const discounts = [
@@ -37,6 +39,9 @@ const discounts = [
 // 1. MAIN COMPONENT (PREMIUM DESIGN)
 // =================================================================
 export function DiscountWaterHeatersContent() {
+  const { rating, reviewCount } = useGoogleReviews();
+  const ratingLabel = `${formatGoogleRating(rating)} · ${formatGoogleReviewCount(reviewCount)} Google reviews`;
+
   return (
     <>
       <Breadcrumb
@@ -58,7 +63,7 @@ export function DiscountWaterHeatersContent() {
               {/* Trust Badge */}
               <div className="inline-flex items-center justify-center space-x-2 mb-4 sm:mb-6 text-base sm:text-xl font-bold text-[#EA5D19]">
                   <Star className="h-5 w-5 sm:h-6 sm:w-6 fill-amber-400 text-amber-400" />
-                  <span className="text-[#11110E]">Trusted 5-Star Service</span>
+                  <span className="text-[#11110E] tabular-nums">{ratingLabel}</span>
               </div>
 
               {/* Heading */}
@@ -167,7 +172,7 @@ export function DiscountWaterHeatersContent() {
                 <div className="p-3 sm:p-4">
                     <CheckCircle className="h-8 w-8 sm:h-10 sm:w-10 text-[#FF6E2E] mb-3 sm:mb-4" />
                     <h3 className="text-base sm:text-xl font-bold mb-2">Quality & Savings Combined</h3>
-                    <p className="text-sm sm:text-base text-gray-300">Our discounts are paired with the same certified, high-quality work that earned us hundreds of 5-star reviews across Southern California.</p>
+                    <p className="text-sm sm:text-base text-gray-300">Our discounts are paired with the same certified, high-quality work behind our {formatGoogleRating(rating)} Google rating from {formatGoogleReviewCount(reviewCount)} reviews across Southern California.</p>
                 </div>
                 <div className="p-3 sm:p-4">
                     <CheckCircle className="h-8 w-8 sm:h-10 sm:w-10 text-[#FF6E2E] mb-3 sm:mb-4" />

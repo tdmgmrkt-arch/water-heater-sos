@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
+import { useGoogleReviews } from "@/components/GoogleReviewsProvider";
+import { formatGoogleRating, formatGoogleReviewCount } from "@/lib/google-reviews-shared";
 
 export type StoryTestimonial = {
   author: string;
@@ -74,8 +76,6 @@ export const STORIES_TRANSPARENT_PRICING: StoryTestimonial[] = [
   },
 ];
 
-const REVIEW_AGGREGATE_RATING = 5.0;
-
 type StoryTestimonialsProps = {
   heading?: string;
   subheading?: string;
@@ -88,49 +88,15 @@ export function StoryTestimonials({
   stories: storiesProp,
 }: StoryTestimonialsProps = {}) {
   const stories = storiesProp ?? STORIES_TRANSPARENT_PRICING;
+  const { rating, reviewCount } = useGoogleReviews();
   const [index, setIndex] = useState(0);
   const total = stories.length;
 
   const goPrev = () => setIndex((i) => (i - 1 + total) % total);
   const goNext = () => setIndex((i) => (i + 1) % total);
 
-  const reviewSchemas = stories.map((s) => ({
-    "@context": "https://schema.org",
-    "@type": "Review",
-    reviewBody: s.body,
-    datePublished: s.isoDate,
-    author: {
-      "@type": "Person",
-      name: s.author,
-    },
-    reviewRating: {
-      "@type": "Rating",
-      ratingValue: REVIEW_AGGREGATE_RATING,
-      bestRating: 5,
-      worstRating: 1,
-    },
-    itemReviewed: {
-      "@type": "LocalBusiness",
-      name: "SOS Plumbing and Air",
-      address: {
-        "@type": "PostalAddress",
-        addressRegion: "CA",
-        addressLocality: s.city.replace(", CA", ""),
-      },
-    },
-    about: s.service,
-  }));
-
   return (
     <section className="bg-gray-50 py-16 sm:py-20 lg:py-28">
-      {reviewSchemas.map((schema, i) => (
-        <script
-          key={i}
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
-        />
-      ))}
-
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Heading */}
         <div className="text-center mb-12 sm:mb-16">
@@ -143,6 +109,9 @@ export function StoryTestimonials({
           </h2>
           <p className="text-base sm:text-lg text-gray-600 max-w-3xl mx-auto leading-relaxed">
             {subheading}
+          </p>
+          <p className="mt-4 text-sm sm:text-base font-semibold text-[#11110E] tabular-nums">
+            Rated {formatGoogleRating(rating)} on Google from {formatGoogleReviewCount(reviewCount)} reviews
           </p>
         </div>
 
