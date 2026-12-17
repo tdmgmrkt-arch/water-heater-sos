@@ -18,7 +18,7 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 ## Google reviews
 
-Review counts, star ratings, the homepage review list, and `AggregateRating` JSON-LD all read from one server helper: `getGoogleReviews()` in `lib/google-reviews.ts`. It calls the Places API (New) and revalidates every 6 hours. The API key stays on the server.
+Visible review counts, star ratings, and the homepage review list read from one server helper: `getGoogleReviews()` in `lib/google-reviews.ts`. It calls the Places API (New) and revalidates every 6 hours. The API key stays on the server. Those numbers are not written into JSON-LD. Google does not allow a business to mark up its own reviews, including a Google `AggregateRating`, on its own site.
 
 Copy `.env.example` and set these in Vercel (Production and Preview), then redeploy:
 

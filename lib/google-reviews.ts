@@ -10,7 +10,6 @@ import {
 
 export type { GoogleReview, GoogleReviewsData, LiveRating } from "@/lib/google-reviews-shared";
 export {
-  aggregateRatingJsonLd,
   FALLBACK_GOOGLE_REVIEWS,
   formatGoogleRating,
   formatGoogleReviewCount,

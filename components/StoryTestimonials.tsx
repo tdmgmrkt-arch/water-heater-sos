@@ -76,8 +76,6 @@ export const STORIES_TRANSPARENT_PRICING: StoryTestimonial[] = [
   },
 ];
 
-const STORY_RATING = 5;
-
 type StoryTestimonialsProps = {
   heading?: string;
   subheading?: string;
@@ -97,43 +95,8 @@ export function StoryTestimonials({
   const goPrev = () => setIndex((i) => (i - 1 + total) % total);
   const goNext = () => setIndex((i) => (i + 1) % total);
 
-  const reviewSchemas = stories.map((s) => ({
-    "@context": "https://schema.org",
-    "@type": "Review",
-    reviewBody: s.body,
-    datePublished: s.isoDate,
-    author: {
-      "@type": "Person",
-      name: s.author,
-    },
-    reviewRating: {
-      "@type": "Rating",
-      ratingValue: STORY_RATING,
-      bestRating: 5,
-      worstRating: 1,
-    },
-    itemReviewed: {
-      "@type": "LocalBusiness",
-      name: "SOS Plumbing and Air",
-      address: {
-        "@type": "PostalAddress",
-        addressRegion: "CA",
-        addressLocality: s.city.replace(", CA", ""),
-      },
-    },
-    about: s.service,
-  }));
-
   return (
     <section className="bg-gray-50 py-16 sm:py-20 lg:py-28">
-      {reviewSchemas.map((schema, i) => (
-        <script
-          key={i}
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
-        />
-      ))}
-
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Heading */}
         <div className="text-center mb-12 sm:mb-16">

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   FALLBACK_GOOGLE_REVIEWS,
-  aggregateRatingJsonLd,
   formatGoogleReviewCount,
   normalizePlacesPayload,
 } from "./google-reviews-shared.ts";
@@ -81,13 +80,7 @@ test("normalizePlacesPayload caps the review list at five", () => {
   assert.equal(data.reviews[4]?.text, "Review 5");
 });
 
-test("aggregate rating schema uses the live numbers", () => {
-  assert.deepEqual(aggregateRatingJsonLd({ rating: 4.9, reviewCount: 845 }), {
-    "@type": "AggregateRating",
-    ratingValue: "4.9",
-    reviewCount: "845",
-    bestRating: "5",
-    worstRating: "1",
-  });
+test("review counts format with a stable locale", () => {
+  assert.equal(formatGoogleReviewCount(845), "845");
   assert.equal(formatGoogleReviewCount(1845), "1,845");
 });

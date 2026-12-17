@@ -2,7 +2,6 @@ import { TransparentPricing } from "@/components/TransparentPricing";
 import { StoryTestimonials, STORIES_TRANSPARENT_PRICING } from "@/components/StoryTestimonials";
 import { FinalCallCta } from "@/components/FinalCallCta";
 import Script from "next/script";
-import { aggregateRatingJsonLd, getGoogleReviews } from "@/lib/google-reviews";
 
 export const metadata = {
   title: "Transparent Pricing",
@@ -189,21 +188,13 @@ const faqSchema = {
   ],
 };
 
-export default async function TransparentPricingPage() {
-  const googleReviews = await getGoogleReviews();
-  const schema = {
-    ...serviceSchema,
-    provider: {
-      ...serviceSchema.provider,
-      aggregateRating: aggregateRatingJsonLd(googleReviews),
-    },
-  };
-
+export default function TransparentPricingPage() {
   return (
     <div className="bg-background text-foreground min-h-screen">
-      <script
+      <Script
+        id="service-schema"
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceSchema) }}
       />
       <Script
         id="faq-schema"

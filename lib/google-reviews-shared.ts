@@ -63,16 +63,6 @@ export function formatGoogleReviewCount(reviewCount: number): string {
   return reviewCount.toLocaleString("en-US");
 }
 
-export function aggregateRatingJsonLd(data: Pick<GoogleReviewsData, "rating" | "reviewCount">) {
-  return {
-    "@type": "AggregateRating" as const,
-    ratingValue: formatGoogleRating(data.rating),
-    reviewCount: String(data.reviewCount),
-    bestRating: "5",
-    worstRating: "1",
-  };
-}
-
 function pickRating(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 5) {
     return FALLBACK_GOOGLE_REVIEWS.rating;

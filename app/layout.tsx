@@ -7,7 +7,7 @@ import { FloatingActions } from "@/components/FloatingActions";
 import { AccessibilityWidget } from "@/components/AccessibilityWidget";
 import { FooterCTAProvider } from "@/contexts/FooterCTAContext";
 import { GoogleReviewsProvider } from "@/components/GoogleReviewsProvider";
-import { aggregateRatingJsonLd, getGoogleReviews } from "@/lib/google-reviews";
+import { getGoogleReviews } from "@/lib/google-reviews";
 
 export const metadata: Metadata = {
   title: {
@@ -118,7 +118,6 @@ export default async function RootLayout({
         image: "https://sosplumbingandair.com/sos-logo.webp",
         logo: "https://sosplumbingandair.com/sos-logo.webp",
         openingHours: "Mo-Su 00:00-23:59",
-        aggregateRating: aggregateRatingJsonLd(googleReviews),
       },
       {
         "@type": "WebSite",
