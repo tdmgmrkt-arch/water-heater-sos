@@ -121,11 +121,233 @@ export function sanitizeTrackingValue(value: unknown): string | undefined {
   return trimmed;
 }
 
+export type GoogleAdsReceiptContext = {
+  utm_source?: unknown;
+  gclid?: unknown;
+  gbraid?: unknown;
+  wbraid?: unknown;
+};
+
+function formattedPhoneOrEmail(value: string): boolean {
+  if (value.includes("@")) return true;
+  return /[\s().+-]/.test(value) && looksLikePhone(value);
+}
+
+/** Google Ads numeric campaign ids are digits only, 6 to 20 characters. */
+export function isGoogleAdsCampaignId(value: unknown): value is string {
+  return typeof value === "string" && /^\d{6,20}$/.test(value.trim());
+}
+
+/** Google Ads content ids are digit groups joined by underscores. */
+export function isGoogleAdsContentId(value: unknown): value is string {
+  return typeof value === "string" && /^\d+(?:_\d+)+$/.test(value.trim()) && value.trim().length <= 256;
+}
+
+export function isGoogleAdsReceiptContext(context: GoogleAdsReceiptContext): boolean {
+  const source = typeof context.utm_source === "string" ? context.utm_source.trim().toLowerCase() : "";
+  if (source === "google") return true;
+  return Boolean(
+    sanitizeTrackingValue(context.gclid) ||
+      sanitizeTrackingValue(context.gbraid) ||
+      sanitizeTrackingValue(context.wbraid),
+  );
+}
+
+/**
+ * Receipt-only tracking sanitizer. CRM sanitizing stays on sanitizeTrackingValue.
+ * Numeric Google Ads campaign and content ids are kept only in a Google Ads context.
+ */
+export function sanitizeReceiptTrackingValue(
+  key: string,
+  value: unknown,
+  context: GoogleAdsReceiptContext,
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 256) return undefined;
+  if (CONTROL_CHARS.test(trimmed)) return undefined;
+  if (trimmed.includes("@")) return undefined;
+  if (/https?:\/\//i.test(trimmed)) return undefined;
+  if (formattedPhoneOrEmail(trimmed)) return undefined;
+
+  if (isGoogleAdsReceiptContext(context)) {
+    if (key === "utm_campaign" && isGoogleAdsCampaignId(trimmed)) return trimmed;
+    if (key === "utm_content" && isGoogleAdsContentId(trimmed)) return trimmed;
+  }
+
+  return sanitizeTrackingValue(trimmed);
+}
+
 export function sanitizeVisitorId(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   if (!/^[A-Za-z0-9._:-]{1,128}$/.test(trimmed)) return undefined;
   return trimmed;
+}
+
+/** Signed tracker visitor id (`uuid.signature`). Receipt-only; CRM sanitizing stays on sanitizeVisitorId. */
+export function sanitizeSignedVisitorId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!/^[A-Za-z0-9._:-]{1,200}$/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export const RECEIPT_TRACKING_KEYS = [
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_term",
+  "utm_content",
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "fbclid",
+] as const;
+
+export type ReceiptTrackingKey = (typeof RECEIPT_TRACKING_KEYS)[number];
+
+export type ReceiptAttributionSnapshot = {
+  landing_path: string;
+  device_class: DeviceClass;
+} & Partial<Record<ReceiptTrackingKey | "tdmg_vid", string>>;
+
+/** Referring origin only. Path and query are dropped so a referrer cannot carry contact details. */
+export function scrubReferrer(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  if (!url.hostname || url.hostname.includes("@")) return undefined;
+  return `${url.protocol}//${url.hostname}/`;
+}
+
+function receiptContextFrom(source: GoogleAdsReceiptContext): GoogleAdsReceiptContext {
+  return {
+    utm_source: source.utm_source,
+    gclid: source.gclid,
+    gbraid: source.gbraid,
+    wbraid: source.wbraid,
+  };
+}
+
+/** Receipt landing path. Numeric Google Ads ids stay when the Google Ads condition holds. */
+export function receiptLandingPathFromPageUrl(
+  pageUrl: string,
+  context: GoogleAdsReceiptContext = {},
+): string {
+  let url: URL;
+  try {
+    url = new URL(pageUrl, LANDING_ORIGIN);
+  } catch {
+    return "/";
+  }
+
+  const pathname = sanitizePathname(url.pathname);
+  const mergedContext: GoogleAdsReceiptContext = {
+    utm_source: context.utm_source ?? url.searchParams.get("utm_source") ?? undefined,
+    gclid: context.gclid ?? url.searchParams.get("gclid") ?? undefined,
+    gbraid: context.gbraid ?? url.searchParams.get("gbraid") ?? undefined,
+    wbraid: context.wbraid ?? url.searchParams.get("wbraid") ?? undefined,
+  };
+  const params = new URLSearchParams();
+  for (const key of RECEIPT_TRACKING_KEYS) {
+    const clean = sanitizeReceiptTrackingValue(key, url.searchParams.get(key) ?? undefined, mergedContext);
+    if (clean) params.set(key, clean);
+  }
+
+  const query = params.toString();
+  const path = query ? `${pathname}?${query}` : pathname;
+  return path.length > 512 ? pathname : path;
+}
+
+function withReceiptAdIds(
+  landingPath: string,
+  campaign: string | undefined,
+  content: string | undefined,
+): string {
+  let url: URL;
+  try {
+    url = new URL(landingPath, LANDING_ORIGIN);
+  } catch {
+    return landingPath;
+  }
+  if (campaign && !url.searchParams.get("utm_campaign")) url.searchParams.set("utm_campaign", campaign);
+  if (content && !url.searchParams.get("utm_content")) url.searchParams.set("utm_content", content);
+  const query = url.searchParams.toString();
+  const path = query ? `${url.pathname}?${query}` : url.pathname;
+  return path.length > 512 ? url.pathname : path;
+}
+
+/**
+ * Receipt snapshot: contract tracking fields plus the signed `_tdmg_vid`.
+ * Does not copy CRM-only keys such as `utm_id`, and does not read `tdmg_vid`.
+ * `receiptIds` carries Google Ads campaign/content that CRM sanitizing drops.
+ */
+export function receiptAttributionSnapshot(
+  attribution: AttributionSnapshot,
+  visitorId: unknown,
+  receiptIds: { utm_campaign?: unknown; utm_content?: unknown; landing_path?: unknown } = {},
+): ReceiptAttributionSnapshot {
+  const context = receiptContextFrom(attribution);
+  const campaign =
+    sanitizeReceiptTrackingValue("utm_campaign", receiptIds.utm_campaign, context) ??
+    sanitizeReceiptTrackingValue("utm_campaign", attribution.utm_campaign, context);
+  const content =
+    sanitizeReceiptTrackingValue("utm_content", receiptIds.utm_content, context) ??
+    sanitizeReceiptTrackingValue("utm_content", attribution.utm_content, context);
+
+  const landingSource =
+    typeof receiptIds.landing_path === "string" && receiptIds.landing_path
+      ? receiptIds.landing_path
+      : attribution.landing_path || "/";
+  const snapshot: ReceiptAttributionSnapshot = {
+    landing_path: withReceiptAdIds(receiptLandingPathFromPageUrl(landingSource, context), campaign, content),
+    device_class: sanitizeDeviceClass(attribution.device_class),
+  };
+  for (const key of RECEIPT_TRACKING_KEYS) {
+    if (key === "utm_campaign" || key === "utm_content") continue;
+    const clean = sanitizeReceiptTrackingValue(key, attribution[key], context);
+    if (clean) snapshot[key] = clean;
+  }
+  if (campaign) snapshot.utm_campaign = campaign;
+  if (content) snapshot.utm_content = content;
+  const signed = sanitizeSignedVisitorId(visitorId);
+  if (signed) snapshot.tdmg_vid = signed;
+  return snapshot;
+}
+
+/** Read Google Ads campaign/content from a landing URL for the receipt only. */
+export function receiptAdIdsFromPageUrl(pageUrl: string): {
+  utm_campaign?: string;
+  utm_content?: string;
+  landing_path?: string;
+} {
+  let url: URL;
+  try {
+    url = new URL(pageUrl, LANDING_ORIGIN);
+  } catch {
+    return {};
+  }
+  const context: GoogleAdsReceiptContext = {
+    utm_source: url.searchParams.get("utm_source") ?? undefined,
+    gclid: url.searchParams.get("gclid") ?? undefined,
+    gbraid: url.searchParams.get("gbraid") ?? undefined,
+    wbraid: url.searchParams.get("wbraid") ?? undefined,
+  };
+  const campaign = sanitizeReceiptTrackingValue("utm_campaign", url.searchParams.get("utm_campaign"), context);
+  const content = sanitizeReceiptTrackingValue("utm_content", url.searchParams.get("utm_content"), context);
+  const result: { utm_campaign?: string; utm_content?: string; landing_path?: string } = {};
+  if (campaign && isGoogleAdsCampaignId(campaign)) result.utm_campaign = campaign;
+  if (content && isGoogleAdsContentId(content)) result.utm_content = content;
+  if (result.utm_campaign || result.utm_content) {
+    result.landing_path = receiptLandingPathFromPageUrl(`${url.pathname}${url.search}`, context);
+  }
+  return result;
 }
 
 export function sanitizeDeviceClass(value: unknown): DeviceClass {

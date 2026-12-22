@@ -4,9 +4,18 @@ import {
   attributionFromSignals,
   classifyDevice,
   mergeAttribution,
+  receiptAttributionSnapshot,
   sanitizeAttribution,
+  sanitizeReceiptTrackingValue,
+  scrubReferrer,
 } from "./attribution";
-import { formNameFromPathname } from "./client-session";
+import {
+  captureReceiptAdIds,
+  captureReceiptSignals,
+  formNameFromPathname,
+  freshBrowserLeadEventId,
+  resetReceiptAdMemory,
+} from "./client-session";
 import { LEAD_DATALAYER_EVENT, pushLeadEventOnce, trackingEventFromAcceptance } from "./datalayer";
 import { ensureIdempotencyKey, rotateIdempotencyKey, type KeyValueStore } from "./idempotency-key";
 import {
@@ -177,7 +186,39 @@ describe("confirmed lead intake", () => {
     assert.equal(receipt.attribution_snapshot.device_class, "mobile");
     assert.equal(receipt.attribution_snapshot.utm_campaign, undefined);
     assert.equal(receipt.attribution_snapshot.utm_term, undefined);
+    assert.equal(receipt.attribution_snapshot.tdmg_vid, undefined);
+    assert.equal(receipt.browser_event_id, undefined);
     assertNoPii(JSON.stringify(receipt));
+
+    assert.deepEqual(payload, {
+      firstName: "PiiFirstNamezz",
+      lastName: "PiiLastNamezz",
+      phone: "(909) 555-0199",
+      email: "pii.lead@example.com",
+      full_address: "123 Secret Pine Street, Riverside, CA 92501",
+      street_address: "123 Secret Pine Street",
+      city: "Riverside",
+      state: "CA",
+      zipCode: "92501",
+      serviceCategory: "Water Heaters",
+      specificService: "Gas Water Heater Installation/Repair",
+      urgency: "Emergency",
+      description: "No hot water. PiiMessagezz",
+      smsConsent: false,
+      recaptchaToken: "",
+      submittedAt: "2026-04-02T15:04:05.000Z",
+      submission_id: "00000000-0000-4000-8000-000000000001",
+      event_id: "00000000-0000-4000-8000-000000000002",
+      form_name: "quote",
+      idempotency_key: IDEMPOTENCY_KEY,
+      attribution: {
+        landing_path: "/quote?gclid=abc123click",
+        device_class: "mobile",
+        utm_source: "google",
+        gclid: "abc123click",
+        tdmg_vid: "visitor-1",
+      },
+    });
   });
 
   it("keeps the same ids until the 24 hour window ends, then accepts a new inquiry", async () => {
@@ -335,6 +376,7 @@ describe("confirmed lead intake", () => {
   });
 
   it("reads tdmg_vid from the request cookie and ignores other cookies", async () => {
+    const notifications: CrmLeadPayload[] = [];
     const receipts: IntakeReceipt[] = [];
     const response = await respondToLead(
       leadRequest(
@@ -344,7 +386,9 @@ describe("confirmed lead intake", () => {
       {
         store: new IdempotencyStore(),
         createId: idFactory(),
-        notify: async () => {},
+        notify: async (payload) => {
+          notifications.push(payload);
+        },
         scheduleReceipt: (receipt) => {
           receipts.push(receipt);
         },
@@ -352,9 +396,228 @@ describe("confirmed lead intake", () => {
     );
 
     assert.equal(response.status, 200);
+    assert.equal(notifications[0].attribution.tdmg_vid, "cookie-visitor");
     assert.equal(receipts[0].form_name, "quote");
-    assert.equal(receipts[0].attribution_snapshot.tdmg_vid, "cookie-visitor");
+    assert.equal(receipts[0].attribution_snapshot.tdmg_vid, undefined);
     assertNoPii(JSON.stringify(receipts[0]));
+  });
+
+  it("puts the signed _tdmg_vid on the receipt and leaves the HighLevel payload unchanged", async () => {
+    const signed = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.signature_value";
+    const notifications: CrmLeadPayload[] = [];
+    const receipts: IntakeReceipt[] = [];
+    const response = await respondToLead(
+      leadRequest(
+        {
+          attribution: {
+            utm_source: "google",
+            utm_medium: "cpc",
+            gclid: "abc123click",
+            device_class: "desktop",
+            landing_path: "/quote?gclid=abc123click&email=pii.lead@example.com",
+            tdmg_vid: "visitor-1",
+          },
+          receipt: {
+            browser_event_id: "lead-event-22",
+            tdmg_vid: signed,
+            consent_state: "granted",
+            referrer: "https://www.google.com/search?q=pii.lead@example.com&email=pii.lead@example.com",
+            gpc: false,
+            opt_out: false,
+          },
+        },
+        `tdmg_vid=cookie-visitor; _tdmg_vid=${encodeURIComponent(signed)}`,
+      ),
+      {
+        store: new IdempotencyStore(),
+        now: () => new Date("2026-04-02T15:04:05.000Z"),
+        createId: idFactory(),
+        notify: async (payload) => {
+          notifications.push(payload);
+        },
+        scheduleReceipt: (receipt) => {
+          receipts.push(receipt);
+        },
+      },
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(notifications[0].attribution.tdmg_vid, "visitor-1");
+    assert.equal(notifications[0].email, "pii.lead@example.com");
+    const receipt = receipts[0];
+    assert.equal(receipt.browser_event_id, "lead-event-22");
+    assert.equal(receipt.attribution_snapshot.tdmg_vid, signed);
+    assert.equal(receipt.attribution_snapshot.utm_source, "google");
+    assert.equal(receipt.attribution_snapshot.utm_medium, "cpc");
+    assert.equal(receipt.attribution_snapshot.landing_path, "/quote?gclid=abc123click");
+    assert.equal(receipt.consent_state, "granted");
+    assert.equal(receipt.referrer, "https://www.google.com/");
+    assert.equal(receipt.gpc, undefined);
+    assert.equal(receipt.opt_out, undefined);
+    assert.equal(JSON.stringify(receipt).includes("pii.lead@example.com"), false);
+    assertNoPii(JSON.stringify(receipt));
+  });
+
+  it("sends gpc and opt_out only from real request signals", async () => {
+    const receipts: IntakeReceipt[] = [];
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      cookie: "tdmg_opt_out=1",
+      "sec-gpc": "1",
+    };
+    const response = await respondToLead(
+      new Request("https://sosplumbingandair.com/api/leads", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(leadBody()),
+      }),
+      {
+        store: new IdempotencyStore(),
+        createId: idFactory(),
+        notify: async () => {},
+        scheduleReceipt: (receipt) => {
+          receipts.push(receipt);
+        },
+      },
+    );
+    assert.equal(response.status, 200);
+    assert.equal(receipts[0].gpc, true);
+    assert.equal(receipts[0].opt_out, true);
+  });
+
+  it("keeps the HighLevel payload byte-for-byte for an SOS-shaped Google Ads link", async () => {
+    const notifications: CrmLeadPayload[] = [];
+    const receipts: IntakeReceipt[] = [];
+    const response = await respondToLead(
+      leadRequest({
+        attribution: {
+          utm_source: "google",
+          utm_medium: "cpc",
+          utm_campaign: "23868024130",
+          utm_content: "123456789012_987654321098",
+          gclid: "abc123click",
+          landing_path:
+            "/quote?utm_source=google&utm_medium=cpc&utm_campaign=23868024130&utm_content=123456789012_987654321098&gclid=abc123click",
+          device_class: "mobile",
+          tdmg_vid: "visitor-1",
+        },
+        receipt: {
+          utm_campaign: "23868024130",
+          utm_content: "123456789012_987654321098",
+          landing_path:
+            "/quote?utm_source=google&utm_medium=cpc&utm_campaign=23868024130&utm_content=123456789012_987654321098&gclid=abc123click",
+        },
+      }),
+      {
+        store: new IdempotencyStore(),
+        now: () => new Date("2026-04-02T15:04:05.000Z"),
+        createId: idFactory(),
+        notify: async (payload) => {
+          notifications.push(payload);
+        },
+        scheduleReceipt: (receipt) => {
+          receipts.push(receipt);
+        },
+      },
+    );
+
+    assert.equal(response.status, 200);
+    const payload = notifications[0];
+    assert.equal(
+      JSON.stringify(payload),
+      JSON.stringify({
+        firstName: "PiiFirstNamezz",
+        lastName: "PiiLastNamezz",
+        phone: "(909) 555-0199",
+        email: "pii.lead@example.com",
+        full_address: "123 Secret Pine Street, Riverside, CA 92501",
+        street_address: "123 Secret Pine Street",
+        city: "Riverside",
+        state: "CA",
+        zipCode: "92501",
+        serviceCategory: "Water Heaters",
+        specificService: "Gas Water Heater Installation/Repair",
+        urgency: "Emergency",
+        description: "No hot water. PiiMessagezz",
+        smsConsent: false,
+        recaptchaToken: "",
+        submittedAt: "2026-04-02T15:04:05.000Z",
+        submission_id: "00000000-0000-4000-8000-000000000001",
+        event_id: "00000000-0000-4000-8000-000000000002",
+        form_name: "quote",
+        idempotency_key: IDEMPOTENCY_KEY,
+        attribution: {
+          landing_path: "/quote?utm_source=google&utm_medium=cpc&utm_content=123456789012_987654321098&gclid=abc123click",
+          device_class: "mobile",
+          utm_source: "google",
+          utm_medium: "cpc",
+          utm_content: "123456789012_987654321098",
+          gclid: "abc123click",
+          tdmg_vid: "visitor-1",
+        },
+      }),
+    );
+    assert.equal(payload.attribution.utm_campaign, undefined);
+    assert.equal(receipts[0].attribution_snapshot.utm_campaign, "23868024130");
+    assert.equal(receipts[0].attribution_snapshot.utm_content, "123456789012_987654321098");
+    assert.equal(receipts[0].attribution_snapshot.utm_source, "google");
+    assert.equal(receipts[0].attribution_snapshot.gclid, "abc123click");
+    assert.match(receipts[0].attribution_snapshot.landing_path, /utm_campaign=23868024130/);
+    assertNoPii(JSON.stringify(receipts[0]));
+  });
+
+  it("carries SOS Google Ads ids through capture, storage, POST, sanitize, and seal", async () => {
+    resetReceiptAdMemory();
+    const store = memoryStore();
+    const landing =
+      "https://sosplumbingandair.com/quote?utm_source=google&utm_campaign=23868024130&utm_content=123456789012_987654321098&gclid=abc123click";
+    const first = captureReceiptAdIds(landing, store);
+    const afterNav = captureReceiptAdIds("https://sosplumbingandair.com/contact", store);
+    assert.equal(first.utm_campaign, "23868024130");
+    assert.equal(afterNav.utm_campaign, "23868024130");
+    assert.equal(afterNav.utm_content, "123456789012_987654321098");
+    assert.equal(store.getItem("sos_receipt_attr_v1")?.includes("23868024130"), true);
+
+    const crmSnapshot = attributionFromSignals({
+      pageUrl: landing,
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+    });
+    assert.equal(crmSnapshot.utm_campaign, undefined);
+    assert.equal(crmSnapshot.utm_source, "google");
+    assert.equal(crmSnapshot.gclid, "abc123click");
+
+    const notifications: CrmLeadPayload[] = [];
+    const receipts: IntakeReceipt[] = [];
+    const response = await respondToLead(
+      leadRequest({
+        attribution: crmSnapshot,
+        receipt: {
+          utm_campaign: afterNav.utm_campaign,
+          utm_content: afterNav.utm_content,
+          landing_path: afterNav.landing_path,
+        },
+      }),
+      {
+        store: new IdempotencyStore(),
+        now: () => new Date("2026-04-02T15:04:05.000Z"),
+        createId: idFactory(),
+        notify: async (payload) => {
+          notifications.push(payload);
+        },
+        scheduleReceipt: (receipt) => {
+          receipts.push(receipt);
+        },
+      },
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(notifications[0].attribution.utm_campaign, undefined);
+    assert.equal(notifications[0].attribution.utm_source, "google");
+    assert.equal(notifications[0].attribution.gclid, "abc123click");
+    assert.equal(receipts[0].attribution_snapshot.utm_campaign, "23868024130");
+    assert.equal(receipts[0].attribution_snapshot.utm_content, "123456789012_987654321098");
+    assert.equal(receipts[0].attribution_snapshot.gclid, "abc123click");
+    resetReceiptAdMemory();
   });
 });
 
@@ -365,12 +628,13 @@ describe("intake receipt delivery", () => {
     event_id: "00000000-0000-4000-8000-000000000002",
     form_name: "quote",
     occurred_at: "2026-04-02T15:04:05.000Z",
+    browser_event_id: "lead-event-22",
     attribution_snapshot: {
       landing_path: "/quote?gclid=abc123click",
       device_class: "mobile",
       gclid: "abc123click",
       utm_source: "google",
-      tdmg_vid: "visitor-1",
+      tdmg_vid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.signature_value",
     },
   };
 
@@ -419,9 +683,11 @@ describe("intake receipt delivery", () => {
       async () => {
         let posted = "";
         let header = "";
+        let target = "";
         let called = 0;
-        await deliverIntakeReceipt(poisoned, async (_url, init) => {
+        await deliverIntakeReceipt(poisoned, async (url, init) => {
           called += 1;
+          target = String(url);
           posted = String(init?.body ?? "");
           header = new Headers(init?.headers).get("x-tdmg-intake-key") ?? "";
           assert.equal(init?.method, "POST");
@@ -431,10 +697,12 @@ describe("intake receipt delivery", () => {
 
         const body = JSON.parse(posted) as IntakeReceipt;
         assert.equal(called, 1);
+        assert.equal(target, "https://intake.example.com/hooks/lead");
         assert.equal(header, "tdmg-test-secret");
         assert.equal(posted.includes("tdmg-test-secret"), false);
         assert.deepEqual(Object.keys(body).sort(), [
           "attribution_snapshot",
+          "browser_event_id",
           "event_id",
           "form_name",
           "occurred_at",
@@ -442,9 +710,11 @@ describe("intake receipt delivery", () => {
           "submission_id",
         ]);
         assert.equal(body.site_id, "sos-plumbing-air");
+        assert.equal(body.browser_event_id, "lead-event-22");
         assert.equal(body.attribution_snapshot.gclid, "abc123click");
         assert.equal(body.attribution_snapshot.utm_source, undefined);
         assert.equal(body.attribution_snapshot.landing_path, "/quote?gclid=abc123click");
+        assert.equal(body.attribution_snapshot.tdmg_vid, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.signature_value");
         assertNoPii(posted);
       },
     );
@@ -501,6 +771,38 @@ describe("intake receipt delivery", () => {
         const body = await readJson(response);
         assert.equal(response.status, 200);
         assert.equal(typeof body.event_id, "string");
+      },
+    );
+  });
+
+  it("retries a failed receipt with the same submission_id and event_id", async () => {
+    await withEnv(
+      {
+        TDMG_INTAKE_WEBHOOK_URL: "https://intake.example.com",
+        TDMG_INTAKE_SECRET: "tdmg-test-secret",
+      },
+      async () => {
+        const bodies: string[] = [];
+        const targets: string[] = [];
+        await deliverIntakeReceipt(receipt, async (url, init) => {
+          targets.push(String(url));
+          bodies.push(String(init?.body ?? ""));
+          if (bodies.length < 2) throw new Error("tracker down");
+          return new Response("nope", { status: 503 });
+        });
+        assert.equal(bodies.length, 3);
+        assert.deepEqual(targets, [
+          "https://intake.example.com/webhooks/intake/sos-plumbing-air",
+          "https://intake.example.com/webhooks/intake/sos-plumbing-air",
+          "https://intake.example.com/webhooks/intake/sos-plumbing-air",
+        ]);
+        const first = JSON.parse(bodies[0]) as IntakeReceipt;
+        for (const posted of bodies) {
+          const parsed = JSON.parse(posted) as IntakeReceipt;
+          assert.equal(parsed.submission_id, first.submission_id);
+          assert.equal(parsed.event_id, first.event_id);
+          assert.equal(parsed.browser_event_id, "lead-event-22");
+        }
       },
     );
   });
@@ -623,6 +925,34 @@ describe("browser confirmation helpers", () => {
     assert.equal(snapshot.device_class, "mobile");
     assert.equal(snapshot.tdmg_vid, "visitor-1");
     assertNoPii(JSON.stringify(snapshot));
+
+    const receiptSnapshot = receiptAttributionSnapshot(snapshot, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.signature_value");
+    assert.equal(receiptSnapshot.tdmg_vid, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.signature_value");
+    assert.equal(receiptSnapshot.utm_source, "google");
+    assert.equal("utm_id" in receiptSnapshot, false);
+    assert.equal(scrubReferrer("https://www.google.com/search?q=pii.lead@example.com"), "https://www.google.com/");
+    assert.equal(freshBrowserLeadEventId("lead-event-22", "lead-event-11"), "lead-event-22");
+    assert.equal(freshBrowserLeadEventId("lead-event-11", "lead-event-11"), undefined);
+    assert.equal(freshBrowserLeadEventId(undefined, "lead-event-11"), undefined);
+    resetReceiptAdMemory();
+    assert.deepEqual(captureReceiptSignals("lead-event-11"), {});
+    assert.equal(
+      sanitizeReceiptTrackingValue("utm_campaign", "23868024130", { utm_source: "google" }),
+      "23868024130",
+    );
+    assert.equal(
+      sanitizeReceiptTrackingValue("utm_content", "123456789012_987654321098", { gclid: "abc123click" }),
+      "123456789012_987654321098",
+    );
+    assert.equal(
+      sanitizeReceiptTrackingValue("utm_campaign", "(909) 555-0199", { utm_source: "google" }),
+      undefined,
+    );
+    assert.equal(
+      sanitizeReceiptTrackingValue("utm_campaign", "pii.lead@example.com", { utm_source: "google" }),
+      undefined,
+    );
+    assert.equal(sanitizeReceiptTrackingValue("utm_campaign", "23868024130", { utm_source: "newsletter" }), undefined);
 
     const next = attributionFromSignals({
       pageUrl: "https://sosplumbingandair.com/contact?gclid=secondclick&utm_medium=cpc",
