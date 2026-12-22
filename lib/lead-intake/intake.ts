@@ -14,10 +14,14 @@ import {
   isFormName,
   isRecord,
   readCookie,
+  receiptAttributionSnapshot,
   sanitizeAttribution,
+  sanitizeSignedVisitorId,
   sanitizeVisitorId,
+  scrubReferrer,
   type AttributionSnapshot,
   type FormName,
+  type ReceiptAttributionSnapshot,
 } from "./attribution";
 import { isUuid } from "./idempotency-key";
 
@@ -30,9 +34,12 @@ export const DEFAULT_LEADCONNECTOR_WEBHOOK_URL =
 export const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const RECEIPT_TIMEOUT_MS = 2000;
+const RECEIPT_ATTEMPTS = 3;
 const CRM_TIMEOUT_MS = 8000;
 const MAX_BODY_CHARS = 40_000;
 const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+const BROWSER_EVENT_ID = /^[A-Za-z0-9_-]{8,80}$/;
+const INTAKE_PATH = "/webhooks/intake/sos-plumbing-air";
 
 const URGENCY_VALUES: Record<string, string> = {
   emergency: "Emergency",
@@ -44,9 +51,24 @@ export type IntakeReceipt = {
   site_id: typeof SITE_ID;
   submission_id: string;
   event_id: string;
-  form_name: FormName;
   occurred_at: string;
-  attribution_snapshot: AttributionSnapshot;
+  form_name?: FormName;
+  browser_event_id?: string;
+  attribution_snapshot: ReceiptAttributionSnapshot;
+  consent_state?: "granted" | "denied";
+  opt_out?: true;
+  gpc?: true;
+  referrer?: string;
+  test?: true;
+};
+
+type ReceiptSignals = {
+  browserEventId?: string;
+  visitorId?: string;
+  consentState?: "granted" | "denied";
+  optOut?: true;
+  gpc?: true;
+  referrer?: string;
 };
 
 export type CrmLeadPayload = {
@@ -215,6 +237,41 @@ function isIsoTimestamp(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value);
 }
 
+function sanitizeBrowserEventId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!BROWSER_EVENT_ID.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+function receiptVisitorId(cookieHeader: string, clientVisitorId: unknown): string | undefined {
+  return (
+    sanitizeSignedVisitorId(readCookie(cookieHeader, "_tdmg_vid")) ??
+    sanitizeSignedVisitorId(clientVisitorId)
+  );
+}
+
+function receiptSignalsFromRequest(body: Record<string, unknown>, request: Request): ReceiptSignals {
+  const raw = isRecord(body.receipt) ? body.receipt : {};
+  const signals: ReceiptSignals = {};
+  const browserEventId = sanitizeBrowserEventId(raw.browser_event_id);
+  if (browserEventId) signals.browserEventId = browserEventId;
+  const visitorId = receiptVisitorId(request.headers.get("cookie") ?? "", raw.tdmg_vid);
+  if (visitorId) signals.visitorId = visitorId;
+  if (raw.consent_state === "granted" || raw.consent_state === "denied") {
+    signals.consentState = raw.consent_state;
+  }
+  if (raw.opt_out === true || readCookie(request.headers.get("cookie") ?? "", "tdmg_opt_out") === "1") {
+    signals.optOut = true;
+  }
+  if (raw.gpc === true || request.headers.get("sec-gpc") === "1") {
+    signals.gpc = true;
+  }
+  const referrer = scrubReferrer(raw.referrer);
+  if (referrer) signals.referrer = referrer;
+  return signals;
+}
+
 /** Rebuild a receipt from allowlisted fields so extra PII cannot ride along. */
 export function sealIntakeReceipt(input: {
   submissionId: string;
@@ -222,18 +279,50 @@ export function sealIntakeReceipt(input: {
   formName: string;
   occurredAt: string;
   attribution: unknown;
+  visitorId?: unknown;
+  browserEventId?: unknown;
+  consentState?: unknown;
+  optOut?: unknown;
+  gpc?: unknown;
+  referrer?: unknown;
+  test?: unknown;
 }): IntakeReceipt | null {
   if (!isFormName(input.formName)) return null;
   if (!isBoundedId(input.submissionId) || !isBoundedId(input.eventId)) return null;
   if (!isIsoTimestamp(input.occurredAt)) return null;
-  return {
+  const attribution = sanitizeAttribution(input.attribution);
+  const receipt: IntakeReceipt = {
     site_id: SITE_ID,
     submission_id: input.submissionId,
     event_id: input.eventId,
-    form_name: input.formName,
     occurred_at: input.occurredAt,
-    attribution_snapshot: sanitizeAttribution(input.attribution),
+    form_name: input.formName,
+    attribution_snapshot: receiptAttributionSnapshot(attribution, input.visitorId),
   };
+  const browserEventId = sanitizeBrowserEventId(input.browserEventId);
+  if (browserEventId) receipt.browser_event_id = browserEventId;
+  if (input.consentState === "granted" || input.consentState === "denied") {
+    receipt.consent_state = input.consentState;
+  }
+  if (input.optOut === true) receipt.opt_out = true;
+  if (input.gpc === true) receipt.gpc = true;
+  const referrer = scrubReferrer(input.referrer);
+  if (referrer) receipt.referrer = referrer;
+  if (input.test === true) receipt.test = true;
+  return receipt;
+}
+
+function resolveIntakeUrl(raw: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  const path = parsed.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/") parsed.pathname = INTAKE_PATH;
+  return parsed.toString();
 }
 
 /**
@@ -242,6 +331,7 @@ export function sealIntakeReceipt(input: {
  * network error is ignored so the visitor's inquiry still succeeds.
  * The JSON body is the sealed receipt only — no name, email, phone, street
  * address, or message. The secret is sent only in `X-TDMG-Intake-Key`.
+ * Retries reuse the same submission_id and event_id.
  */
 export async function deliverIntakeReceipt(
   receipt: IntakeReceipt,
@@ -251,36 +341,42 @@ export async function deliverIntakeReceipt(
   const secret = process.env.TDMG_INTAKE_SECRET?.trim();
   if (!url || !secret) return;
 
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return;
-  }
-  if (parsed.protocol !== "https:") return;
+  const target = resolveIntakeUrl(url);
+  if (!target) return;
 
   const sealed = sealIntakeReceipt({
     submissionId: receipt.submission_id,
     eventId: receipt.event_id,
-    formName: receipt.form_name,
+    formName: receipt.form_name ?? "",
     occurredAt: receipt.occurred_at,
     attribution: receipt.attribution_snapshot,
+    visitorId: receipt.attribution_snapshot.tdmg_vid,
+    browserEventId: receipt.browser_event_id,
+    consentState: receipt.consent_state,
+    optOut: receipt.opt_out,
+    gpc: receipt.gpc,
+    referrer: receipt.referrer,
+    test: receipt.test,
   });
   if (!sealed) return;
 
-  try {
-    await fetchImpl(parsed.toString(), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "X-TDMG-Intake-Key": secret,
-      },
-      body: JSON.stringify(sealed),
-      signal: AbortSignal.timeout(RECEIPT_TIMEOUT_MS),
-      cache: "no-store",
-    });
-  } catch {
-    // The receipt is optional. Swallow timeouts and transport failures.
+  const body = JSON.stringify(sealed);
+  for (let attempt = 0; attempt < RECEIPT_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetchImpl(target, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "X-TDMG-Intake-Key": secret,
+        },
+        body,
+        signal: AbortSignal.timeout(RECEIPT_TIMEOUT_MS),
+        cache: "no-store",
+      });
+      if (response.ok || (response.status >= 400 && response.status < 500)) return;
+    } catch {
+      // The receipt is optional. Swallow timeouts and transport failures.
+    }
   }
 }
 
@@ -469,6 +565,9 @@ export async function respondToLead(request: Request, deps: LeadIntakeDeps = {})
   if (!validated.ok) return rejectedResponse();
 
   const lead = validated.lead;
+  const receiptSignals = isRecord(parsed)
+    ? receiptSignalsFromRequest(parsed, request)
+    : {};
   const store = deps.store ?? getIntakeStore();
   const now = deps.now ?? (() => new Date());
   const createId = deps.createId ?? (() => crypto.randomUUID());
@@ -501,6 +600,12 @@ export async function respondToLead(request: Request, deps: LeadIntakeDeps = {})
       formName: lead.formName,
       occurredAt: claimed.record.occurredAt,
       attribution: lead.attribution,
+      visitorId: receiptSignals.visitorId,
+      browserEventId: receiptSignals.browserEventId,
+      consentState: receiptSignals.consentState,
+      optOut: receiptSignals.optOut,
+      gpc: receiptSignals.gpc,
+      referrer: receiptSignals.referrer,
     });
     if (receipt) {
       try {

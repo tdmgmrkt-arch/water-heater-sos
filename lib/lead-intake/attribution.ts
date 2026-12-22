@@ -128,6 +128,68 @@ export function sanitizeVisitorId(value: unknown): string | undefined {
   return trimmed;
 }
 
+/** Signed tracker visitor id (`uuid.signature`). Receipt-only; CRM sanitizing stays on sanitizeVisitorId. */
+export function sanitizeSignedVisitorId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!/^[A-Za-z0-9._:-]{1,200}$/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export const RECEIPT_TRACKING_KEYS = [
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_term",
+  "utm_content",
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "fbclid",
+] as const;
+
+export type ReceiptTrackingKey = (typeof RECEIPT_TRACKING_KEYS)[number];
+
+export type ReceiptAttributionSnapshot = {
+  landing_path: string;
+  device_class: DeviceClass;
+} & Partial<Record<ReceiptTrackingKey | "tdmg_vid", string>>;
+
+/** Referring origin only. Path and query are dropped so a referrer cannot carry contact details. */
+export function scrubReferrer(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  if (!url.hostname || url.hostname.includes("@")) return undefined;
+  return `${url.protocol}//${url.hostname}/`;
+}
+
+/**
+ * Receipt snapshot: contract tracking fields plus the signed `_tdmg_vid`.
+ * Does not copy CRM-only keys such as `utm_id`, and does not read `tdmg_vid`.
+ */
+export function receiptAttributionSnapshot(
+  attribution: AttributionSnapshot,
+  visitorId: unknown,
+): ReceiptAttributionSnapshot {
+  const snapshot: ReceiptAttributionSnapshot = {
+    landing_path: landingPathFromPageUrl(attribution.landing_path || "/"),
+    device_class: sanitizeDeviceClass(attribution.device_class),
+  };
+  for (const key of RECEIPT_TRACKING_KEYS) {
+    const clean = sanitizeTrackingValue(attribution[key]);
+    if (clean) snapshot[key] = clean;
+  }
+  const signed = sanitizeSignedVisitorId(visitorId);
+  if (signed) snapshot.tdmg_vid = signed;
+  return snapshot;
+}
+
 export function sanitizeDeviceClass(value: unknown): DeviceClass {
   if (value === "mobile" || value === "desktop" || value === "tablet" || value === "unknown") {
     return value;

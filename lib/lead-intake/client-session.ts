@@ -4,6 +4,8 @@ import {
   isRecord,
   mergeAttribution,
   sanitizeAttribution,
+  sanitizeSignedVisitorId,
+  scrubReferrer,
   type AttributionSnapshot,
   type FormName,
 } from "./attribution";
@@ -112,4 +114,127 @@ export function captureAttribution(): AttributionSnapshot {
     }
   }
   return merged;
+}
+
+const TRACKER_VID_KEY = "_tdmg_vid";
+const LEAD_EVENT_ID = /^[A-Za-z0-9_-]{8,80}$/;
+
+export type ReceiptClientSignals = {
+  browser_event_id?: string;
+  tdmg_vid?: string;
+  consent_state?: "granted" | "denied";
+  opt_out?: true;
+  gpc?: true;
+  referrer?: string;
+};
+
+type TrackerWindow = Window & {
+  tdmg?: { lastLeadEventId?: () => unknown };
+  tdmgConsent?: unknown;
+  __tdmgOptOut?: unknown;
+};
+
+function trackerWindow(): TrackerWindow | null {
+  if (typeof window === "undefined") return null;
+  return window as TrackerWindow;
+}
+
+/** Current t.js Lead id, or undefined when the tracker is missing or the value is unusable. */
+export function readLastLeadEventId(): string | undefined {
+  const win = trackerWindow();
+  if (!win) return undefined;
+  try {
+    const value = win.tdmg?.lastLeadEventId?.();
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    if (!LEAD_EVENT_ID.test(trimmed)) return undefined;
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Keep a Lead id only when it is new for this submit.
+ * t.js also stores the previous id in sessionStorage, so a stale value must be dropped.
+ */
+export function freshBrowserLeadEventId(
+  current: string | undefined,
+  previous: string | undefined,
+): string | undefined {
+  if (!current) return undefined;
+  if (previous && current === previous) return undefined;
+  return current;
+}
+
+/** Signed visitor id from the tracker localStorage backup. The HttpOnly cookie is not readable here. */
+export function readTrackerVisitorId(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return sanitizeSignedVisitorId(window.localStorage.getItem(TRACKER_VID_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
+function readCookieValue(name: string): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  try {
+    for (const part of document.cookie.split(";")) {
+      const separator = part.indexOf("=");
+      if (separator === -1) continue;
+      if (part.slice(0, separator).trim() !== name) continue;
+      const raw = part.slice(separator + 1).trim();
+      if (!raw) return undefined;
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return undefined;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function consentState(): "granted" | "denied" | undefined {
+  const value = trackerWindow()?.tdmgConsent;
+  if (value === "granted" || value === "denied") return value;
+  return undefined;
+}
+
+function optedOut(): true | undefined {
+  const win = trackerWindow();
+  if (win?.__tdmgOptOut === true) return true;
+  if (readCookieValue("tdmg_opt_out") === "1") return true;
+  return undefined;
+}
+
+function gpcEnabled(): true | undefined {
+  if (typeof navigator === "undefined") return undefined;
+  const nav = navigator as Navigator & { globalPrivacyControl?: unknown };
+  if (nav.globalPrivacyControl === true) return true;
+  return undefined;
+}
+
+/**
+ * Receipt-only browser signals for this submit.
+ * `previousLeadEventId` is the value of lastLeadEventId() before this submit started.
+ */
+export function captureReceiptSignals(previousLeadEventId?: string): ReceiptClientSignals {
+  const signals: ReceiptClientSignals = {};
+  const browserEventId = freshBrowserLeadEventId(readLastLeadEventId(), previousLeadEventId);
+  if (browserEventId) signals.browser_event_id = browserEventId;
+  const visitorId = readTrackerVisitorId();
+  if (visitorId) signals.tdmg_vid = visitorId;
+  const consent = consentState();
+  if (consent) signals.consent_state = consent;
+  if (optedOut()) signals.opt_out = true;
+  if (gpcEnabled()) signals.gpc = true;
+  if (typeof document !== "undefined") {
+    const referrer = scrubReferrer(document.referrer);
+    if (referrer) signals.referrer = referrer;
+  }
+  return signals;
 }

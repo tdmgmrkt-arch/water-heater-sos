@@ -9,8 +9,10 @@ import React, { useState, useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   captureAttribution,
+  captureReceiptSignals,
   ensureFormIdempotencyKey,
   formNameFromPathname,
+  readLastLeadEventId,
   rotateFormIdempotencyKey,
 } from "@/lib/lead-intake/client-session";
 import { pushConfirmedLead, trackingEventFromAcceptance } from "@/lib/lead-intake/datalayer";
@@ -141,6 +143,7 @@ export function QuoteContent() {
   const formName = formNameFromPathname(pathname);
   const idempotencyKeyRef = useRef("");
   const submittingRef = useRef(false);
+  const leadEventBeforeSubmitRef = useRef<string | undefined>(undefined);
   const [formData, setFormData] = useState({
     firstName: "", lastName: "", phone: "", email: "", address: "",
     city: "", state: "", zipCode: "",
@@ -172,6 +175,10 @@ export function QuoteContent() {
   useEffect(() => {
     idempotencyKeyRef.current = ensureFormIdempotencyKey(formName);
   }, [formName]);
+
+  useEffect(() => {
+    leadEventBeforeSubmitRef.current = readLastLeadEventId();
+  }, []);
 
   // Load reCAPTCHA Enterprise script
   useEffect(() => {
@@ -257,6 +264,10 @@ export function QuoteContent() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
+  const rememberLeadEventBeforeSubmit = () => {
+    leadEventBeforeSubmitRef.current = readLastLeadEventId();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current) return;
@@ -267,6 +278,9 @@ export function QuoteContent() {
     try {
       const idempotencyKey = idempotencyKeyRef.current || ensureFormIdempotencyKey(formName);
       idempotencyKeyRef.current = idempotencyKey;
+      // t.js records the Lead id on submit capture, before this handler. Read it
+      // now so a later await cannot pick up a different submit's id.
+      const receiptSignals = captureReceiptSignals(leadEventBeforeSubmitRef.current);
 
       // Execute reCAPTCHA Enterprise — never let it block a lead
       let recaptchaToken = "";
@@ -329,6 +343,7 @@ export function QuoteContent() {
         form_name: formName,
         idempotency_key: idempotencyKey,
         attribution: captureAttribution(),
+        receipt: receiptSignals,
         company_website: companyWebsite,
       };
 
@@ -440,6 +455,8 @@ export function QuoteContent() {
             >
               <form
                 onSubmit={handleSubmit}
+                onPointerDown={rememberLeadEventBeforeSubmit}
+                onKeyDown={rememberLeadEventBeforeSubmit}
                 onReset={() => {
                   idempotencyKeyRef.current = rotateFormIdempotencyKey(formName);
                   setCompanyWebsite("");
