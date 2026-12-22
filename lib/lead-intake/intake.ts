@@ -69,6 +69,9 @@ type ReceiptSignals = {
   optOut?: true;
   gpc?: true;
   referrer?: string;
+  utmCampaign?: string;
+  utmContent?: string;
+  landingPath?: string;
 };
 
 export type CrmLeadPayload = {
@@ -269,6 +272,19 @@ function receiptSignalsFromRequest(body: Record<string, unknown>, request: Reque
   }
   const referrer = scrubReferrer(raw.referrer);
   if (referrer) signals.referrer = referrer;
+  if (typeof raw.utm_campaign === "string") signals.utmCampaign = raw.utm_campaign;
+  if (typeof raw.utm_content === "string") signals.utmContent = raw.utm_content;
+  if (typeof raw.landing_path === "string") signals.landingPath = raw.landing_path;
+  const attribution = isRecord(body.attribution) ? body.attribution : {};
+  if (!signals.utmCampaign && typeof attribution.utm_campaign === "string") {
+    signals.utmCampaign = attribution.utm_campaign;
+  }
+  if (!signals.utmContent && typeof attribution.utm_content === "string") {
+    signals.utmContent = attribution.utm_content;
+  }
+  if (!signals.landingPath && typeof attribution.landing_path === "string") {
+    signals.landingPath = attribution.landing_path;
+  }
   return signals;
 }
 
@@ -286,6 +302,9 @@ export function sealIntakeReceipt(input: {
   gpc?: unknown;
   referrer?: unknown;
   test?: unknown;
+  utmCampaign?: unknown;
+  utmContent?: unknown;
+  landingPath?: unknown;
 }): IntakeReceipt | null {
   if (!isFormName(input.formName)) return null;
   if (!isBoundedId(input.submissionId) || !isBoundedId(input.eventId)) return null;
@@ -297,7 +316,11 @@ export function sealIntakeReceipt(input: {
     event_id: input.eventId,
     occurred_at: input.occurredAt,
     form_name: input.formName,
-    attribution_snapshot: receiptAttributionSnapshot(attribution, input.visitorId),
+    attribution_snapshot: receiptAttributionSnapshot(attribution, input.visitorId, {
+      utm_campaign: input.utmCampaign,
+      utm_content: input.utmContent,
+      landing_path: input.landingPath,
+    }),
   };
   const browserEventId = sanitizeBrowserEventId(input.browserEventId);
   if (browserEventId) receipt.browser_event_id = browserEventId;
@@ -357,6 +380,9 @@ export async function deliverIntakeReceipt(
     gpc: receipt.gpc,
     referrer: receipt.referrer,
     test: receipt.test,
+    utmCampaign: receipt.attribution_snapshot.utm_campaign,
+    utmContent: receipt.attribution_snapshot.utm_content,
+    landingPath: receipt.attribution_snapshot.landing_path,
   });
   if (!sealed) return;
 
@@ -606,6 +632,9 @@ export async function respondToLead(request: Request, deps: LeadIntakeDeps = {})
       optOut: receiptSignals.optOut,
       gpc: receiptSignals.gpc,
       referrer: receiptSignals.referrer,
+      utmCampaign: receiptSignals.utmCampaign,
+      utmContent: receiptSignals.utmContent,
+      landingPath: receiptSignals.landingPath,
     });
     if (receipt) {
       try {

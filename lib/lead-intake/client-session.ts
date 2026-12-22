@@ -1,8 +1,11 @@
 import {
   attributionFromSignals,
   blankAttribution,
+  isGoogleAdsCampaignId,
+  isGoogleAdsContentId,
   isRecord,
   mergeAttribution,
+  receiptAdIdsFromPageUrl,
   sanitizeAttribution,
   sanitizeSignedVisitorId,
   scrubReferrer,
@@ -12,7 +15,19 @@ import {
 import { isUuid, idempotencyStorageKey } from "./idempotency-key";
 
 const ATTRIBUTION_STORAGE_KEY = "sos_attr_v1";
+const RECEIPT_AD_STORAGE_KEY = "sos_receipt_attr_v1";
 const memoryKeys = new Map<string, string>();
+let memoryReceiptAds: ReceiptAdIds | null = null;
+
+export function resetReceiptAdMemory(): void {
+  memoryReceiptAds = null;
+}
+
+export type ReceiptAdIds = {
+  utm_campaign?: string;
+  utm_content?: string;
+  landing_path?: string;
+};
 
 export function formNameFromPathname(pathname: string): FormName {
   const path = pathname.split(/[?#]/)[0] || "/";
@@ -113,7 +128,57 @@ export function captureAttribution(): AttributionSnapshot {
       // The snapshot is still returned for this submission.
     }
   }
+  captureReceiptAdIds();
   return merged;
+}
+
+function readStoredReceiptAdIds(store: Pick<Storage, "getItem"> | null): ReceiptAdIds | null {
+  if (!store) return memoryReceiptAds;
+  try {
+    const raw = store.getItem(RECEIPT_AD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
+    const stored: ReceiptAdIds = {};
+    if (isGoogleAdsCampaignId(parsed.utm_campaign)) stored.utm_campaign = parsed.utm_campaign.trim();
+    if (isGoogleAdsContentId(parsed.utm_content)) stored.utm_content = parsed.utm_content.trim();
+    if (typeof parsed.landing_path === "string" && parsed.landing_path.startsWith("/")) {
+      stored.landing_path = parsed.landing_path;
+    }
+    return stored.utm_campaign || stored.utm_content ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeReceiptAdIds(first: ReceiptAdIds | null, next: ReceiptAdIds): ReceiptAdIds {
+  if (!first) return next;
+  return {
+    utm_campaign: first.utm_campaign || next.utm_campaign,
+    utm_content: first.utm_content || next.utm_content,
+    landing_path: first.landing_path || next.landing_path,
+  };
+}
+
+/**
+ * Persist Google Ads campaign/content for the receipt only.
+ * CRM attribution stays on the existing sanitized snapshot.
+ */
+export function captureReceiptAdIds(
+  pageUrl = typeof window === "undefined" ? "" : window.location.href,
+  store: Pick<Storage, "getItem" | "setItem"> | null = browserStore(),
+): ReceiptAdIds {
+  const current = pageUrl ? receiptAdIdsFromPageUrl(pageUrl) : {};
+  const merged = mergeReceiptAdIds(readStoredReceiptAdIds(store), current);
+  memoryReceiptAds = merged.utm_campaign || merged.utm_content ? merged : memoryReceiptAds;
+  if (store && (merged.utm_campaign || merged.utm_content)) {
+    try {
+      store.setItem(RECEIPT_AD_STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // The in-memory copy still covers this tab if storage is blocked.
+    }
+  }
+  return merged.utm_campaign || merged.utm_content ? merged : {};
 }
 
 const TRACKER_VID_KEY = "_tdmg_vid";
@@ -126,6 +191,9 @@ export type ReceiptClientSignals = {
   opt_out?: true;
   gpc?: true;
   referrer?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  landing_path?: string;
 };
 
 type TrackerWindow = Window & {
@@ -236,5 +304,9 @@ export function captureReceiptSignals(previousLeadEventId?: string): ReceiptClie
     const referrer = scrubReferrer(document.referrer);
     if (referrer) signals.referrer = referrer;
   }
+  const ads = captureReceiptAdIds();
+  if (ads.utm_campaign) signals.utm_campaign = ads.utm_campaign;
+  if (ads.utm_content) signals.utm_content = ads.utm_content;
+  if (ads.landing_path) signals.landing_path = ads.landing_path;
   return signals;
 }
